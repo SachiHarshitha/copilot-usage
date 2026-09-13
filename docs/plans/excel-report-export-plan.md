@@ -188,7 +188,7 @@ change needed.**
 | Models | 15 | 5–40 | dynamic, all rows |
 | Repos | 14 | 5–100+ | dynamic, all rows (**no** cap, **no** "Other repositories" roll-up) |
 | Workspaces | 30 | 10–300+ | dynamic, all rows |
-| DailyData | 40 | up to 730 | dynamic, all rows; chart windowed to 90 points → see §5.4 |
+| DailyData | 40 | up to 730 | dynamic, all rows; chart covers the dashboard's selected range → see §5.4 |
 
 **Decided:** export everything. The template's sample `Other repositories` row is an artefact
 of the mock dataset and is dropped.
@@ -272,8 +272,8 @@ export interface ReportModel {
     promptContentIncluded: false; // always
   };
   models:     Array<{ model: string; requests: number; promptTokens: number; outputTokens: number; premiumUnits: number; credits: number }>;
-  repos:      Array<{ repository: string; requests: number; promptTokens: number; outputTokens: number; premiumUnits: number; credits: number; topModel: string }>;
-  workspaces: Array<{ workspace: string; requests: number; promptTokens: number; outputTokens: number; premiumUnits: number; credits: number; topModel: string }>;
+  repos:      Array<{ repository: string; requests: number; promptTokens: number; outputTokens: number; premiumUnits: number; credits: number; topModel: string; meteredCoveragePct?: number }>;
+  workspaces: Array<{ workspace: string; requests: number; promptTokens: number; outputTokens: number; premiumUnits: number; credits: number; topModel: string; meteredCoveragePct?: number }>;
   daily:      Array<{ date: Date; requests: number; promptTokens: number; outputTokens: number; toolRounds: number; premiumUnits: number; credits: number; sessions: number }>;
 }
 ```
@@ -338,13 +338,14 @@ needed since every row is exported.
 
 ### 5.4 Daily rows and chart readability
 
-`chart1` plots every daily row. With `dateRange: 'all'` a heavy user produces hundreds of
-points and the chart becomes unreadable.
+`chart1` plots every daily usage row in the dashboard's selected date range. With
+`dateRange: 'all'` this can produce hundreds of points, but export parity takes priority:
+selecting all time must not silently truncate the chart. `Dashboard!A55` states that the chart
+covers all daily usage rows in the selected range.
 
-**Decided:** write **all** daily rows to `DailyUsageTable` (the data must be complete — the
-Dashboard KPIs sum it), but point `chart1`'s three `<c:f>` ranges at the **last 90 rows only**
-when `n > 90`. `Dashboard!A55` (the existing wiring-note cell) is rewritten to state the chart
-window so the reader knows the chart is a tail view of a complete table.
+Workspace metered coverage is joined by `workspaceId`. Repository rows display the coverage of
+their containing workspace because debug logs have no reliable repository signal; unattributed
+repository rows leave coverage blank.
 
 ### 5.5 Privacy
 
@@ -484,7 +485,7 @@ The template resource is built from `reference/promptstreak_excel_export_templat
 
 1. **ZIP approach** — `fflate`. Proven, tiny, zero transitive deps. §3
 2. **Row caps** — none. Every model, repo, workspace and day is exported. §2.6
-3. **Daily chart window** — `chart1` shows the last 90 days; the table still holds every row. §5.4
+3. **Daily chart window** — `chart1` shows every day in the dashboard's selected range. §5.4
 4. **Template** — the template is a reference only; it is corrected to match the codebase's
    real semantics and real available fields. §7
 5. **Scope** — global `DashboardPanel` only. `WorkspacePanel` reuses the same plumbing later;

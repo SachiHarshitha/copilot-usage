@@ -4,6 +4,7 @@ import {
   aggregateMetered,
   computeMeteredDaily,
   computeMeteredModelStats,
+  computeMeteredWorkspaceStats,
   filterMeteredByStartMs,
   reconcileUsage,
 } from '../core/meteredUsage';
@@ -89,6 +90,29 @@ suite('Metered usage: aggregation and reconciliation', () => {
     assert.strictEqual(modelStats[0].modelId, 'copilot/gpt-5.3-codex');
     assert.strictEqual(modelStats[0].rounds, 2);
     assert.strictEqual(modelStats[0].credits, 5);
+  });
+
+  test('computes metered coverage independently for each workspace', () => {
+    const stats = computeMeteredWorkspaceStats([
+      round({ workspaceId: 'ws-a', inputTokens: 100, credits: 2, hasCredits: true }),
+      round({ workspaceId: 'ws-a', inputTokens: 50, credits: 0, hasCredits: false }),
+      round({ workspaceId: 'ws-b', outputTokens: 25, credits: 3, hasCredits: true }),
+    ]);
+
+    const workspaceA = stats.find(stat => stat.workspaceId === 'ws-a');
+    const workspaceB = stats.find(stat => stat.workspaceId === 'ws-b');
+
+    assert.ok(workspaceA);
+    assert.strictEqual(workspaceA.rounds, 2);
+    assert.strictEqual(workspaceA.inputTokens, 150);
+    assert.strictEqual(workspaceA.roundsWithCredits, 1);
+    assert.strictEqual(workspaceA.coverage, 0.5);
+
+    assert.ok(workspaceB);
+    assert.strictEqual(workspaceB.rounds, 1);
+    assert.strictEqual(workspaceB.outputTokens, 25);
+    assert.strictEqual(workspaceB.roundsWithCredits, 1);
+    assert.strictEqual(workspaceB.coverage, 1);
   });
 
   test('coverage thresholds map to exact/partial/unavailable', () => {

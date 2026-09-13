@@ -12,6 +12,7 @@ import {
   MeteredDailyStat,
   MeteredModelStat,
   MeteredTotals,
+  MeteredWorkspaceStat,
   ModelStats,
   ReconciliationStats,
   WorkspaceStats,
@@ -57,6 +58,8 @@ export interface ReportRepoRow {
   premiumUnits: number;
   credits: number;
   topModel: string;
+  /** Debug-log coverage for the containing workspace; metered rounds have no repo signal. */
+  meteredCoveragePct?: number;
 }
 
 export interface ReportWorkspaceRow {
@@ -67,6 +70,7 @@ export interface ReportWorkspaceRow {
   premiumUnits: number;
   credits: number;
   topModel: string;
+  meteredCoveragePct?: number;
 }
 
 export interface ReportDailyRow {
@@ -105,6 +109,7 @@ export interface DashboardSnapshot {
   metered?: MeteredTotals;
   meteredModels?: MeteredModelStat[];
   meteredDaily?: MeteredDailyStat[];
+  meteredWorkspaces?: MeteredWorkspaceStat[];
   reconciliation?: ReconciliationStats;
 }
 
@@ -225,21 +230,34 @@ export function buildReportModel(snapshot: DashboardSnapshot, meta: ReportMetaIn
     })
     .sort((a, b) => a.date.getTime() - b.date.getTime());
 
+  const meteredWorkspacesById = new Map(
+    (snapshot.meteredWorkspaces || []).map(workspace => [workspace.workspaceId, workspace]),
+  );
+
   const repos: ReportRepoRow[] = snapshot.repos.rows
-    .map(r => ({
-      repository: r.displayName,
-      requests: r.requests,
-      promptTokens: r.promptTokens,
-      outputTokens: r.outputTokens,
-      premiumUnits: r.premiumRequests,
-      credits: r.credits,
-      topModel: r.topModel,
-    }))
+    .map(r => {
+      const meteredWorkspace = r.workspaceId
+        ? meteredWorkspacesById.get(r.workspaceId)
+        : undefined;
+      return {
+        repository: r.displayName,
+        requests: r.requests,
+        promptTokens: r.promptTokens,
+        outputTokens: r.outputTokens,
+        premiumUnits: r.premiumRequests,
+        credits: r.credits,
+        topModel: r.topModel,
+        meteredCoveragePct: meteredWorkspace
+          ? round1(meteredWorkspace.coverage * 100)
+          : undefined,
+      };
+    })
     .sort((a, b) => (b.promptTokens + b.outputTokens) - (a.promptTokens + a.outputTokens));
 
   const workspaces: ReportWorkspaceRow[] = snapshot.workspaces
     .map(w => {
       const full = w.workspacePath || w.workspaceId;
+      const meteredWorkspace = meteredWorkspacesById.get(w.workspaceId);
       return {
         workspace: meta.shortenWorkspacePaths ? shortenWorkspacePath(full) : full,
         requests: w.requests,
@@ -248,6 +266,9 @@ export function buildReportModel(snapshot: DashboardSnapshot, meta: ReportMetaIn
         premiumUnits: w.premium,
         credits: w.credits,
         topModel: w.topModel,
+        meteredCoveragePct: meteredWorkspace
+          ? round1(meteredWorkspace.coverage * 100)
+          : undefined,
       };
     })
     .sort((a, b) => (b.promptTokens + b.outputTokens) - (a.promptTokens + a.outputTokens));

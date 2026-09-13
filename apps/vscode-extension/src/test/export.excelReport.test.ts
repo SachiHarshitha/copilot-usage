@@ -2,7 +2,7 @@ import * as assert from 'assert';
 import * as fs from 'fs';
 import * as path from 'path';
 import { readXlsx, readPart } from '../export/xlsxPackage';
-import { buildExcelReport, DAILY_CHART_WINDOW } from '../export/excelReport';
+import { buildExcelReport } from '../export/excelReport';
 import { ReportModel, REPORT_SCHEMA_VERSION } from '../export/reportModel';
 
 const TEMPLATE_PATH = path.join(__dirname, '..', '..', 'resources', 'report-template.xlsx');
@@ -207,20 +207,20 @@ suite('Export: workbook round trip', () => {
     }
   });
 
-  test('the daily chart window is capped while every row is still written', () => {
+  test('the daily chart includes every day selected in the dashboard', () => {
     const template = loadTemplate();
     const dailyCount = 400;
     const parts = readXlsx(buildExcelReport(template, makeModel({ models: 2, repos: 2, workspaces: 2, daily: dailyCount })));
 
     const lastRow = 4 + dailyCount;
-    const expectedStart = lastRow - DAILY_CHART_WINDOW + 1;
     const chartXml = chartParts(parts).map(p => decode(parts[p])).join('');
 
-    assert.ok(
-      new RegExp(`'?DailyData'?!\\$A\\$${expectedStart}:\\$A\\$${lastRow}`).test(chartXml),
-      'daily chart window was not capped',
-    );
-    // The table itself keeps all rows.
+    for (const column of ['A', 'C', 'D']) {
+      assert.ok(
+        new RegExp(`'?DailyData'?!\\$${column}\\$5:\\$${column}\\$${lastRow}`).test(chartXml),
+        `daily chart column ${column} does not include the full selected date range`,
+      );
+    }
     assert.strictEqual(lastRowOfRef(tableRef(parts, 'xl/tables/table4.xml')), lastRow);
   });
 
@@ -290,6 +290,30 @@ suite('Export: workbook round trip', () => {
     assert.ok(daily.includes('r="N5"'), 'daily metered coverage column missing');
   });
 
+  test('writes metered coverage into Repos and Workspaces tables', () => {
+    const template = loadTemplate();
+    const report = makeModel({ models: 1, repos: 1, workspaces: 1, daily: 1 });
+    report.repos[0].meteredCoveragePct = 75;
+    report.workspaces[0].meteredCoveragePct = 66.7;
+
+    const parts = readXlsx(buildExcelReport(template, report));
+    const repos = decode(parts['xl/worksheets/sheet3.xml']);
+    const workspaces = decode(parts['xl/worksheets/sheet4.xml']);
+    const reposTable = decode(parts['xl/tables/table2.xml']);
+    const workspacesTable = decode(parts['xl/tables/table3.xml']);
+
+    assert.strictEqual(tableRef(parts, 'xl/tables/table2.xml'), 'A4:J5');
+    assert.strictEqual(tableRef(parts, 'xl/tables/table3.xml'), 'A4:J5');
+    assert.ok(reposTable.includes('count="10"'), 'repos table column count was not extended');
+    assert.ok(workspacesTable.includes('count="10"'), 'workspaces table column count was not extended');
+    assert.ok(reposTable.includes('name="Metered Coverage %"'), 'repos coverage table column missing');
+    assert.ok(workspacesTable.includes('name="Metered Coverage %"'), 'workspaces coverage table column missing');
+    assert.ok(repos.includes('Metered Coverage %'), 'repos coverage header missing');
+    assert.ok(workspaces.includes('Metered Coverage %'), 'workspaces coverage header missing');
+    assert.match(repos, /<(?:x:)?c r="J5"[^>]*><(?:x:)?v>75<\/(?:x:)?v>/);
+    assert.match(workspaces, /<(?:x:)?c r="J5"[^>]*><(?:x:)?v>66\.7<\/(?:x:)?v>/);
+  });
+
   test('metered columns stay empty when no metered data was collected', () => {
     const template = loadTemplate();
     const parts = readXlsx(buildExcelReport(template, makeModel({ models: 2, repos: 1, workspaces: 1, daily: 2 })));
@@ -301,6 +325,13 @@ suite('Export: workbook round trip', () => {
         assert.ok(cell, `${sheet} is missing cell ${ref}`);
         assert.ok(cell![0].endsWith('/>'), `${sheet} leaked template sample data into ${ref}: ${cell![0]}`);
       }
+    }
+
+    for (const sheet of ['xl/worksheets/sheet3.xml', 'xl/worksheets/sheet4.xml']) {
+      const xml = decode(parts[sheet]);
+      const cell = xml.match(/<(?:x:)?c r="J5"(?:[^>]*\/>|[^>]*>[\s\S]*?<\/(?:x:)?c>)/);
+      assert.ok(cell, `${sheet} is missing coverage cell J5`);
+      assert.ok(cell![0].endsWith('/>'), `${sheet} wrote unavailable coverage into J5: ${cell![0]}`);
     }
   });
 });

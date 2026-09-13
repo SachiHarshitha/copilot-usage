@@ -4,6 +4,7 @@ import {
   KpiTotals,
   MeteredDailyStat,
   MeteredModelStat,
+  MeteredWorkspaceStat,
   ModelStats,
   WorkspaceStats,
 } from '../core/types';
@@ -96,6 +97,19 @@ function meteredDay(date: string, rounds: number, input: number, output: number,
     outputTokens: output,
     cachedTokens: cached,
     credits,
+    roundsWithCredits: Math.round(rounds * coverage),
+    coverage,
+  };
+}
+
+function meteredWorkspace(workspaceId: string, rounds: number, coverage: number): MeteredWorkspaceStat {
+  return {
+    workspaceId,
+    rounds,
+    inputTokens: 100,
+    outputTokens: 20,
+    cachedTokens: 50,
+    credits: 4,
     roundsWithCredits: Math.round(rounds * coverage),
     coverage,
   };
@@ -263,5 +277,65 @@ suite('Export: report model', () => {
     assert.strictEqual(report.daily[1].requests, 1);
     assert.strictEqual(report.daily[1].meteredInputTokens, 1100);
     assert.strictEqual(report.daily[1].meteredCoveragePct, 75);
+  });
+
+  test('maps workspace-scoped metered coverage to workspace and repository rows', () => {
+    const alphaWorkspace = workspace('C:\\code\\alpha', 100, 20);
+    const betaWorkspace = workspace('C:\\code\\beta', 80, 10);
+    const snapshot: DashboardSnapshot = {
+      kpis: kpis(),
+      models: [],
+      workspaces: [alphaWorkspace, betaWorkspace],
+      repos: {
+        workspaceTotals: { totalRequests: 3, totalPromptTokens: 180, totalOutputTokens: 30 },
+        rows: [
+          {
+            id: 'repo-alpha',
+            displayName: 'org/alpha',
+            workspaceId: alphaWorkspace.workspaceId,
+            requests: 1,
+            promptTokens: 100,
+            outputTokens: 20,
+            premiumRequests: 1,
+            credits: 3,
+            topModel: 'copilot/gpt-5',
+          },
+          {
+            id: 'repo-beta',
+            displayName: 'org/beta',
+            workspaceId: betaWorkspace.workspaceId,
+            requests: 1,
+            promptTokens: 80,
+            outputTokens: 10,
+            premiumRequests: 1,
+            credits: 2,
+            topModel: 'copilot/gpt-5',
+          },
+          {
+            id: 'unattributed',
+            displayName: 'Unattributed',
+            requests: 1,
+            promptTokens: 0,
+            outputTokens: 0,
+            premiumRequests: 0,
+            credits: 0,
+            topModel: '–',
+          },
+        ],
+      },
+      daily: [],
+      meteredWorkspaces: [
+        meteredWorkspace(alphaWorkspace.workspaceId, 4, 0.75),
+        meteredWorkspace(betaWorkspace.workspaceId, 5, 0.4),
+      ],
+    };
+
+    const report = buildReportModel(snapshot, META);
+
+    assert.strictEqual(report.workspaces.find(row => row.workspace.endsWith('/alpha'))?.meteredCoveragePct, 75);
+    assert.strictEqual(report.workspaces.find(row => row.workspace.endsWith('/beta'))?.meteredCoveragePct, 40);
+    assert.strictEqual(report.repos.find(row => row.repository === 'org/alpha')?.meteredCoveragePct, 75);
+    assert.strictEqual(report.repos.find(row => row.repository === 'org/beta')?.meteredCoveragePct, 40);
+    assert.strictEqual(report.repos.find(row => row.repository === 'Unattributed')?.meteredCoveragePct, undefined);
   });
 });

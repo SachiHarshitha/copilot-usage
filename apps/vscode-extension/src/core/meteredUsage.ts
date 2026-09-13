@@ -8,6 +8,7 @@ import {
   MeteredParsedFile,
   MeteredRound,
   MeteredTotals,
+  MeteredWorkspaceStat,
   ReconciliationStats,
   WorkspaceInfo,
 } from './types';
@@ -323,6 +324,42 @@ export function computeMeteredModelStats(rounds: MeteredRound[]): MeteredModelSt
   }
 
   const rows = [...byModel.values()].map(stat => ({
+    ...stat,
+    credits: round2(stat.credits),
+    coverage: round4(safeDiv(stat.roundsWithCredits, stat.rounds)),
+  }));
+
+  return rows.sort((a, b) => b.rounds - a.rounds || b.credits - a.credits);
+}
+
+export function computeMeteredWorkspaceStats(rounds: MeteredRound[]): MeteredWorkspaceStat[] {
+  const byWorkspace = new Map<string, MeteredWorkspaceStat>();
+
+  for (const round of rounds) {
+    const current = byWorkspace.get(round.workspaceId) || {
+      workspaceId: round.workspaceId,
+      rounds: 0,
+      inputTokens: 0,
+      outputTokens: 0,
+      cachedTokens: 0,
+      credits: 0,
+      roundsWithCredits: 0,
+      coverage: 0,
+    };
+
+    current.rounds += 1;
+    current.inputTokens += round.inputTokens;
+    current.outputTokens += round.outputTokens;
+    current.cachedTokens += round.cachedTokens;
+    current.credits += round.credits;
+    if (round.hasCredits) {
+      current.roundsWithCredits += 1;
+    }
+
+    byWorkspace.set(round.workspaceId, current);
+  }
+
+  const rows = [...byWorkspace.values()].map(stat => ({
     ...stat,
     credits: round2(stat.credits),
     coverage: round4(safeDiv(stat.roundsWithCredits, stat.rounds)),

@@ -13,6 +13,7 @@ import {
   RowValues,
   excelSerialDate,
   excelSerialDateTime,
+  escapeXml,
   findRow,
   getCellText,
   renderRow,
@@ -26,8 +27,6 @@ const DASHBOARD_SHEET = 'xl/worksheets/sheet1.xml';
 const METADATA_SHEET = 'xl/worksheets/sheet6.xml';
 const METADATA_TABLE = 'xl/tables/table5.xml';
 
-/** Number of daily points the dashboard chart shows; the table always holds every row. */
-export const DAILY_CHART_WINDOW = 90;
 /** Number of rows the Models / Repos / Workspaces charts rank. */
 const TOP_N_CHART_ROWS = 8;
 /** Blank rows kept below the content so the sheet background stays painted. */
@@ -39,6 +38,7 @@ interface DataSheetSpec {
   /** Sheet name as the charts refer to it. */
   chartSheetName: string;
   hasTotalRow: boolean;
+  extraTableColumn?: { column: string; name: string };
 }
 
 const MODELS: DataSheetSpec = {
@@ -52,12 +52,14 @@ const REPOS: DataSheetSpec = {
   tablePart: 'xl/tables/table2.xml',
   chartSheetName: 'Repos',
   hasTotalRow: true,
+  extraTableColumn: { column: 'J', name: 'Metered Coverage %' },
 };
 const WORKSPACES: DataSheetSpec = {
   sheetPart: 'xl/worksheets/sheet4.xml',
   tablePart: 'xl/tables/table3.xml',
   chartSheetName: 'Workspaces',
   hasTotalRow: true,
+  extraTableColumn: { column: 'J', name: 'Metered Coverage %' },
 };
 const DAILY: DataSheetSpec = {
   sheetPart: 'xl/worksheets/sheet5.xml',
@@ -82,6 +84,10 @@ const DAILY_METERED_HEADERS: RowValues = {
   L: { kind: 'text', value: 'Metered Cached Tokens' },
   M: { kind: 'text', value: 'Metered Credits' },
   N: { kind: 'text', value: 'Metered Coverage %' },
+};
+
+const WORKSPACE_METERED_HEADER: RowValues = {
+  J: { kind: 'text', value: 'Metered Coverage %' },
 };
 
 const text = (value: string): CellValue => ({ kind: 'text', value });
@@ -121,6 +127,30 @@ function readTableRange(tableXml: string): TableRange {
   };
 }
 
+function appendTableColumn(
+  tableXml: string,
+  column: { column: string; name: string },
+): string {
+  const range = readTableRange(tableXml);
+  const columnsTag = tableXml.match(/<((?:[A-Za-z]+:)?tableColumns)\b[^>]*\bcount="(\d+)"[^>]*>/);
+  if (!columnsTag) {
+    throw new Error('Report template table has no usable tableColumns element.');
+  }
+
+  const count = Number(columnsTag[2]);
+  const columnTag = columnsTag[1].replace(/tableColumns$/, 'tableColumn');
+  const closeTag = `</${columnsTag[1]}>`;
+  const nextColumn = `<${columnTag} id="${count + 1}" name="${escapeXml(column.name)}"/>`;
+
+  return tableXml
+    .replace(
+      /\bref="([A-Z]+)(\d+):([A-Z]+)(\d+)"/,
+      () => `ref="${range.firstColumn}${range.headerRow}:${column.column}${range.lastDataRow}"`,
+    )
+    .replace(columnsTag[0], columnsTag[0].replace(`count="${count}"`, `count="${count + 1}"`))
+    .replace(closeTag, `${nextColumn}${closeTag}`);
+}
+
 /**
  * Rewrite one data sheet: header rows verbatim, `rowCount` generated data rows cloned from the
  * template's styled first data row, then the spacer/total rows and background filler.
@@ -134,7 +164,10 @@ function writeDataSheet(
   headerValues: RowValues = {},
 ): { lastDataRow: number } {
   const sheetXml = readPart(parts, spec.sheetPart);
-  const tableXml = readPart(parts, spec.tablePart);
+  let tableXml = readPart(parts, spec.tablePart);
+  if (spec.extraTableColumn) {
+    tableXml = appendTableColumn(tableXml, spec.extraTableColumn);
+  }
   const range = readTableRange(tableXml);
 
   const firstDataRow = range.headerRow + 1;
@@ -265,15 +298,13 @@ function writeDashboardSheet(parts: XlsxParts, model: ReportModel, dailyRows: nu
     + ` • Extension ${meta.extensionVersion} • Schema ${meta.schemaVersion}`,
   );
 
-  const chartNote = dailyRows > DAILY_CHART_WINDOW
-    ? `Daily Token Usage shows the most recent ${DAILY_CHART_WINDOW} of ${dailyRows} days; the DailyData sheet holds every day.`
-    : 'Daily Token Usage shows every day in the DailyData sheet.';
-
   sheetXml = setCellText(
     sheetXml,
     'A55',
-    `${chartNote} Model, repository and workspace charts rank the top ${TOP_N_CHART_ROWS} rows by total tokens.`
-    + ' Models and DailyData include metered columns when debug-log coverage is available.'
+    `Daily Token Usage shows all ${dailyRows} daily usage rows in the selected dashboard range.`
+    + ` Model, repository and workspace charts rank the top ${TOP_N_CHART_ROWS} rows by total tokens.`
+    + ' Models, repositories, workspaces and DailyData include metered coverage when available.'
+    + ' Repository coverage is inherited from its containing workspace because debug logs have no repository signal.'
     + ' Aggregate counts only — no prompt text or source code is included.',
   );
 
@@ -357,7 +388,7 @@ export function buildExcelReport(templateBytes: Uint8Array, model: ReportModel):
   const repos = writeDataSheet(parts, REPOS, model.repos.length, (index, row, last) => {
     const r = model.repos[index];
     if (!r) {
-      return { A: text('—'), B: num(0), C: num(0), D: num(0), E: formula(`C${row}+D${row}`, 0), F: formula(`E${row}/SUM($E$5:$E$${last})`, 0), G: num(0), H: num(0), I: text('—') };
+      return { A: text('—'), B: num(0), C: num(0), D: num(0), E: formula(`C${row}+D${row}`, 0), F: formula(`E${row}/SUM($E$5:$E$${last})`, 0), G: num(0), H: num(0), I: text('—'), J: { kind: 'blank' } };
     }
     const tokens = r.promptTokens + r.outputTokens;
     return {
@@ -370,6 +401,7 @@ export function buildExcelReport(templateBytes: Uint8Array, model: ReportModel):
       G: num(r.premiumUnits),
       H: num(r.credits),
       I: text(r.topModel),
+      J: r.meteredCoveragePct === undefined ? { kind: 'blank' } : num(r.meteredCoveragePct),
     };
   }, {
     B: cached(sum(model.repos.map(r => r.requests))),
@@ -379,13 +411,14 @@ export function buildExcelReport(templateBytes: Uint8Array, model: ReportModel):
     F: cached(model.repos.length > 0 ? 1 : 0),
     G: cached(sum(model.repos.map(r => r.premiumUnits))),
     H: cached(sum(model.repos.map(r => r.credits))),
-  });
+    J: { kind: 'blank' },
+  }, WORKSPACE_METERED_HEADER);
 
   const workspaceTokens = sum(model.workspaces.map(w => w.promptTokens + w.outputTokens));
   const workspaces = writeDataSheet(parts, WORKSPACES, model.workspaces.length, (index, row, last) => {
     const w = model.workspaces[index];
     if (!w) {
-      return { A: text('—'), B: num(0), C: num(0), D: num(0), E: formula(`C${row}+D${row}`, 0), F: num(0), G: num(0), H: text('—'), I: formula(`E${row}/SUM($E$5:$E$${last})`, 0) };
+      return { A: text('—'), B: num(0), C: num(0), D: num(0), E: formula(`C${row}+D${row}`, 0), F: num(0), G: num(0), H: text('—'), I: formula(`E${row}/SUM($E$5:$E$${last})`, 0), J: { kind: 'blank' } };
     }
     const tokens = w.promptTokens + w.outputTokens;
     return {
@@ -398,6 +431,7 @@ export function buildExcelReport(templateBytes: Uint8Array, model: ReportModel):
       G: num(w.credits),
       H: text(w.topModel),
       I: formula(`E${row}/SUM($E$5:$E$${last})`, workspaceTokens > 0 ? tokens / workspaceTokens : 0),
+      J: w.meteredCoveragePct === undefined ? { kind: 'blank' } : num(w.meteredCoveragePct),
     };
   }, {
     B: cached(sum(model.workspaces.map(w => w.requests))),
@@ -407,7 +441,8 @@ export function buildExcelReport(templateBytes: Uint8Array, model: ReportModel):
     F: cached(sum(model.workspaces.map(w => w.premiumUnits))),
     G: cached(sum(model.workspaces.map(w => w.credits))),
     I: cached(model.workspaces.length > 0 ? 1 : 0),
-  });
+    J: { kind: 'blank' },
+  }, WORKSPACE_METERED_HEADER);
 
   const daily = writeDataSheet(parts, DAILY, model.daily.length, (index) => {
     const d = model.daily[index];
@@ -448,7 +483,7 @@ export function buildExcelReport(templateBytes: Uint8Array, model: ReportModel):
 
   const topN = (last: number) => ({ start: 5, end: Math.max(5, Math.min(4 + TOP_N_CHART_ROWS, last)) });
   patchChartRanges(parts, new Map([
-    ['DailyData', { start: Math.max(5, daily.lastDataRow - DAILY_CHART_WINDOW + 1), end: daily.lastDataRow }],
+    ['DailyData', { start: 5, end: daily.lastDataRow }],
     ['Models', topN(models.lastDataRow)],
     ['Repos', topN(repos.lastDataRow)],
     ['Workspaces', topN(workspaces.lastDataRow)],

@@ -127,6 +127,17 @@ export interface MeteredModelStat {
   coverage: number;
 }
 
+export interface MeteredWorkspaceStat {
+  workspaceId: string;
+  rounds: number;
+  inputTokens: number;
+  outputTokens: number;
+  cachedTokens: number;
+  credits: number;
+  roundsWithCredits: number;
+  coverage: number;
+}
+
 export interface MeteredDailyStat {
   date: string;
   rounds: number;

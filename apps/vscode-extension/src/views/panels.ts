@@ -8,6 +8,7 @@ import {
   aggregateMetered,
   computeMeteredDaily,
   computeMeteredModelStats,
+  computeMeteredWorkspaceStats,
   filterMeteredByStartMs,
   flattenMeteredFiles,
   parseAllMeteredFiles,
@@ -29,6 +30,7 @@ import {
   MeteredDailyStat,
   MeteredModelStat,
   MeteredTotals,
+  MeteredWorkspaceStat,
   ModelStats,
   ReconciliationStats,
   RequestEvent,
@@ -348,6 +350,7 @@ export class DashboardPanel {
       metered: metered?.totals,
       meteredModels: metered?.models,
       meteredDaily: metered?.daily,
+      meteredWorkspaces: metered?.workspaces,
       reconciliation: metered?.reconciliation,
     };
 
@@ -384,6 +387,7 @@ interface MeteredViewData {
   totals: MeteredTotals;
   models: MeteredModelStat[];
   daily: MeteredDailyStat[];
+  workspaces: MeteredWorkspaceStat[];
   reconciliation: ReconciliationStats;
 }
 
@@ -445,12 +449,14 @@ async function computeMeteredViewData(
   const totals = aggregateMetered(filteredRounds, flat.userMessages, flat.copilotVersions);
   const models = computeMeteredModelStats(filteredRounds);
   const daily = computeMeteredDaily(filteredRounds);
+  const workspaceStats = computeMeteredWorkspaceStats(filteredRounds);
   const reconciliation = reconcileUsage(kpis, totals, minCoverage);
 
   return {
     totals,
     models,
     daily,
+    workspaces: workspaceStats,
     reconciliation,
   };
 }
